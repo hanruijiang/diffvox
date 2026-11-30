@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 import pyloudnorm as pyln
+import soundfile as sf
 import torch
 import torch.nn.functional as F
 import torchaudio
@@ -24,7 +25,8 @@ VAL_LOSS_PATTERN = re.compile(
 
 
 def read_audio(path, stereo):
-    audio, sr = torchaudio.load(str(path))
+    samples, sr = sf.read(str(path), dtype="float32", always_2d=True)
+    audio = torch.from_numpy(samples.T).contiguous()
     if sr != SAMPLE_RATE:
         audio = torchaudio.functional.resample(audio, sr, SAMPLE_RATE)
     if stereo:
@@ -144,7 +146,7 @@ def infer(dry_path, wet_path, output_dir, ckpt_dir, device, chunk_duration=11.0)
         raise ValueError("FX rendering produced non-finite audio")
     output_dir.mkdir(parents=True, exist_ok=True)
     torch.save(vector.cpu(), output_dir / "pred_param.pth")
-    torchaudio.save(str(output_dir / "pred.wav"), rendered, SAMPLE_RATE, encoding="PCM_F", bits_per_sample=32)
+    sf.write(str(output_dir / "pred.wav"), rendered.numpy().T, SAMPLE_RATE, subtype="FLOAT")
 
 
 def main():
