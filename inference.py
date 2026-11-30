@@ -51,6 +51,21 @@ def reference_chunks(wet, duration=11.0):
     return active[::2].contiguous()
 
 
+def check_weight_file(path: Path):
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"Missing weight file: {path}. Run `git lfs pull`."
+        )
+
+    lfs_header = b"version https://git-lfs.github.com/spec/v1"
+    with path.open("rb") as f:
+        if f.read(len(lfs_header)) == lfs_header:
+            raise RuntimeError(
+                f"{path} is a Git LFS pointer. "
+                "Run `git lfs pull` to download the actual file."
+            )
+
+
 def load_regressor(ckpt_dir, device):
     with (ckpt_dir / "config.yaml").open() as f:
         config = yaml.safe_load(f)
@@ -58,14 +73,19 @@ def load_regressor(ckpt_dir, device):
     if not checkpoints:
         raise FileNotFoundError("No regression checkpoint found; run git lfs pull")
     checkpoint = min(checkpoints, key=lambda x: float(x.stem.split("=")[-1]))
+    stats_path = ckpt_dir / "param_stats.pt"
+    check_weight_file(checkpoint)
+    check_weight_file(stats_path)
     model = instantiate(jsonparse2hydra(remove_window_fn(config["model"])))
     # Lightning checkpoints may contain non-tensor metadata. Use only trusted weights.
     state = torch.load(checkpoint, map_location="cpu", weights_only=False)
     model.load_state_dict(state["state_dict"], strict=True)
-    stats = torch.load(ckpt_dir / "param_stats.pt", map_location="cpu", weights_only=True)
+    stats = torch.load(stats_path, map_location="cpu", weights_only=True)
     mu, std = (stats[k].float().to(device).reshape(-1) for k in ("mu", "std"))
     if mu.numel() != PARAM_COUNT or std.numel() != PARAM_COUNT:
         raise ValueError("Unexpected regression statistics shape")
+    if not torch.isfinite(mu).all() or not torch.isfinite(std).all():
+        raise ValueError("Non-finite regression statistics")
     return model.to(device).eval(), mu, std
 
 
@@ -98,7 +118,13 @@ def infer(dry_path, wet_path, output_dir, ckpt_dir, device, chunk_duration=11.0)
     state = parameter_state(vector, layout)
     if set(state) != set(dict(fx.named_parameters())):
         raise ValueError("FX parameters do not match the checkpoint layout")
-    fx.load_state_dict(state, strict=False)  # Only fixed buffers are omitted.
+    # Only the two fixed buffers created by this preset may be omitted.
+    missing, unexpected = fx.load_state_dict(state, strict=False)
+    expected_missing = {"7.effects.0._arange", "7.effects.1.delays"}
+    if set(missing) != expected_missing or unexpected:
+        raise RuntimeError(
+            f"Unexpected FX state: missing={missing}, unexpected={unexpected}"
+        )
     rendered = fx(dry.unsqueeze(0)).squeeze(0).cpu()
     if not torch.isfinite(rendered).all():
         raise ValueError("FX rendering produced non-finite audio")

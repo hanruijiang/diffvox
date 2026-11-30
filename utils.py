@@ -13,6 +13,8 @@ jsonparse2hydra = lambda d: (
     else (list(map(jsonparse2hydra, d)) if isinstance(d, list) else d)
 )
 
+# Legacy LightningCLI configs may serialize torch.hann_window as a string.
+# Removing that field restores MelSpectrogram's default Hann window.
 remove_window_fn = lambda d: (
     {k: remove_window_fn(v) for k, v in d.items() if k != "window_fn"}
     if isinstance(d, dict)

@@ -1,7 +1,7 @@
 import torch
 from torchcomp import compexp_gain, db2amp
 from torchlpc import sample_wise_lpc
-from typing import List, Tuple, Union, Any, Optional
+from typing import Union
 import math
 
 
@@ -84,9 +84,6 @@ def highpass_biquad_coef(
 
 def apply_biquad(bq):
     return lambda waveform, *args, **kwargs: biquad(waveform, *bq(*args, **kwargs))
-
-
-highpass_biquad = apply_biquad(highpass_biquad_coef)
 
 
 def lowpass_biquad_coef(

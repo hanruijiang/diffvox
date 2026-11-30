@@ -4,10 +4,10 @@ Inference-only version of DiffVox for vocal effects style transfer. The pretrain
 
 ## Installation
 
-Use Python 3.10+ and install [Git LFS](https://git-lfs.com/) before cloning. Install matching PyTorch and torchaudio builds for your device (see [PyTorch](https://pytorch.org/get-started/previous-versions/)).
+Use Python 3.10+ and install [Git LFS](https://git-lfs.com/) before cloning. Install matching PyTorch and torchaudio versions and CPU/CUDA builds for your device (see [PyTorch](https://pytorch.org/get-started/previous-versions/)). Depending on your platform and installation method, DSP dependencies such as `torchlpc` may require a compiler toolchain and, for CUDA builds, a compatible CUDA toolkit.
 
 ```bash
-git clone https://github.com/hanruijiang/diffvox.git
+git clone --branch cleanup/regression-inference https://github.com/hanruijiang/diffvox.git
 cd diffvox
 git lfs pull
 pip install -r requirements.txt
@@ -28,6 +28,14 @@ python inference.py dry.wav reference.wav output/
 - Use `--ckpt-dir reg-ckpts/` to specify the checkpoint directory and `--chunk-duration 11` to set reference window length in seconds (minimum 2).
 
 Outputs: `output/pred.wav` (stereo, 44.1 kHz float WAV) and `output/pred_param.pth` (130-dimensional parameter vector).
+
+## Tests
+
+Run the existing unit tests from the repository root:
+
+```bash
+python -m unittest discover -s tests -v
+```
 
 ## Citation
 

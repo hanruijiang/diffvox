@@ -4,7 +4,7 @@ import torch.nn.functional as F
 from torch.nn.utils.parametrize import register_parametrization
 from torchcomp import ms2coef, coef2ms, db2amp
 
-from typing import List, Tuple, Union, Any, Optional, Callable
+from typing import Union, Optional
 import math
 from torch_fftconv import fft_conv1d
 from functools import reduce
@@ -103,7 +103,6 @@ class CompressorExpander(FX):
         cmp_th: float = -18.0,
         exp_th: float = -54.0,
         make_up: float = 0.0,
-        delay: int = 0,
         lookahead: bool = False,
         max_lookahead: float = 15.0,
     ):
@@ -115,8 +114,6 @@ class CompressorExpander(FX):
             cmp_ratio=cmp_ratio,
             exp_ratio=exp_ratio,
         )
-        # deprecated, please use lookahead instead
-        self.delay = delay
         self.sr = sr
 
         self.params["at"] = nn.Parameter(ms2coef(torch.tensor(at_ms), sr))
@@ -414,7 +411,6 @@ class Delay(FX):
                 panner(s)
                 for panner, s in zip(
                     [self.odd_pan, self.even_pan],
-                    # fft_conv1d(
                     conv1d(
                         padded_x,
                         gained_odd_even_filters.flip(-1).unsqueeze(1),
@@ -510,7 +506,6 @@ class FDN(FX):
         delay_independent_decay=False,
         eq: Optional[nn.Module] = None,
     ):
-        # beta = torch.distributions.Beta(1.1, 6)
         num_delays = len(delays)
         super().__init__(
             b=torch.ones(num_delays, 2) / num_delays,
@@ -521,7 +516,6 @@ class FDN(FX):
             )
             * 0.2
             + 0.4,
-            # delays=beta.sample((num_delays,)) * 64,
         )
 
         self.sr = sr
@@ -580,7 +574,6 @@ class FDN(FX):
             * torch.pi
         )
         invD = torch.exp(1j * freqs[:, None] * delays)
-        # H = c @ torch.linalg.inv(torch.diag_embed(invD) - A) @ b
         H = c @ torch.linalg.solve(torch.diag_embed(invD) - A, b)
 
         h = torch.fft.irfft(H.permute(1, 2, 0), n=self.ir_length)
@@ -588,7 +581,6 @@ class FDN(FX):
         if self.eq is not None:
             h = self.eq(h)
 
-        # return fft_conv1d(
         return conv1d(
             F.pad(x, (self.ir_length - 1, 0)),
             h.flip(-1),
