@@ -2,22 +2,6 @@ import torch
 import numpy as np
 from functools import reduce, partial
 from operator import mul
-from torch.nn.utils.parametrize import is_parametrized, remove_parametrizations
-
-
-def chain_functions(*functions):
-    return lambda initial: reduce(lambda x, f: f(x), functions, initial)
-
-
-def remove_fx_parametrisation(fx):
-    def remover(m):
-        if not is_parametrized(m):
-            return
-        for k in list(m.parametrizations.keys()):
-            remove_parametrizations(m, k)
-
-    fx.apply(remover)
-    return fx
 
 
 def get_chunks(keys, original_shapes):

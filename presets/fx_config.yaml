@@ -1,14 +1,5 @@
-epochs: 2000
-data_dir: null
-log_dir: null
-lufs: -18
 sr: 44100
-chunk_duration: 12
-chunk_overlap: 5
-device: cuda
-batch_size: 35
-dataset: medley_vocal
-regularise_delay: true
+lufs: -18
 model:
   _target_: torch.nn.Sequential
   _args_:
@@ -56,11 +47,9 @@ model:
     max_lookahead: 15
   - _target_: modules.fx.SendFXsAndSum
     _args_:
-    - _target_: modules.fx.SurrogateDelay
+    - _target_: modules.fx.Delay
       sr: 44100
       delay: 400
-      dropout: 0
-      straight_through: true
       recursive_eq: true
       ir_duration: 4
       eq:
@@ -112,77 +101,3 @@ model:
           max_freq: 16000
     cross_send: true
     pan_direct: true
-optimiser:
-  _target_: torch.optim.Adam
-  lr: 0.01
-mss:
-  fft_sizes:
-  - 128
-  - 512
-  - 2048
-  hop_sizes:
-  - 32
-  - 128
-  - 512
-mldr:
-  s_taus:
-  - 50
-  - 100
-  l_taus:
-  - 1000
-  - 2000
-loss_fn:
-  _target_: loss.SumLosses
-  weights:
-  - 1.0
-  - 0.5
-  - 0.5
-  - 0.25
-  loss_fns:
-  - _target_: auraloss.freq.MultiResolutionSTFTLoss
-    fft_sizes:
-    - 128
-    - 512
-    - 2048
-    hop_sizes:
-    - 32
-    - 128
-    - 512
-    win_lengths:
-    - 128
-    - 512
-    - 2048
-    sample_rate: 44100
-    perceptual_weighting: true
-  - _target_: auraloss.freq.SumAndDifferenceSTFTLoss
-    fft_sizes:
-    - 128
-    - 512
-    - 2048
-    hop_sizes:
-    - 32
-    - 128
-    - 512
-    win_lengths:
-    - 128
-    - 512
-    - 2048
-    sample_rate: 44100
-    perceptual_weighting: true
-  - _target_: loss.ldr.MLDRLoss
-    sr: 44100
-    s_taus:
-    - 50
-    - 100
-    l_taus:
-    - 1000
-    - 2000
-  - _target_: loss.ldr.MLDRLoss
-    sr: 44100
-    mid_side: true
-    s_taus:
-    - 50
-    - 100
-    l_taus:
-    - 1000
-    - 2000

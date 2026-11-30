@@ -1,5 +1,4 @@
 import torch
-import torch.nn.functional as F
 from torchcomp import compexp_gain, db2amp
 from torchlpc import sample_wise_lpc
 from typing import List, Tuple, Union, Any, Optional
@@ -22,19 +21,6 @@ def eig_22(a, b, c, d):
     # y = c / L
     V = torch.stack([torch.ones_like(y), y])
     return L, V / V.abs().square().sum(0).sqrt()
-
-
-def fir(x, b):
-    padded = F.pad(x.reshape(-1, 1, x.size(-1)), (b.size(0) - 1, 0))
-    return F.conv1d(padded, b.flip(0).view(1, 1, -1)).view(*x.shape)
-
-
-def allpole(x: torch.Tensor, a: torch.Tensor):
-    h = x.reshape(-1, x.shape[-1])
-    return sample_wise_lpc(
-        h,
-        a.broadcast_to(h.shape + a.shape),
-    ).reshape(*x.shape)
 
 
 def biquad(x: torch.Tensor, b0, b1, b2, a0, a1, a2):
