@@ -1,6 +1,8 @@
 """Predict vocal FX parameters from reference audio and render a dry vocal."""
 import argparse
 import json
+import math
+import re
 from pathlib import Path
 
 import pyloudnorm as pyln
@@ -16,6 +18,9 @@ from utils import jsonparse2hydra, remove_window_fn
 ROOT = Path(__file__).resolve().parent
 SAMPLE_RATE = 44100
 PARAM_COUNT = 130
+VAL_LOSS_PATTERN = re.compile(
+    r"(?:^|[-_])val_loss=([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(?=$|[-_])"
+)
 
 
 def read_audio(path, stereo):
@@ -39,10 +44,16 @@ def read_audio(path, stereo):
 
 
 def reference_chunks(wet, duration=11.0):
-    """Use alternate active, non-overlapping windows, as in the original regression."""
+    """Select alternate active, non-overlapping windows."""
+    if not math.isfinite(duration) or duration < 2:
+        raise ValueError("Chunk duration must be finite and >= 2 seconds")
+    available = wet.shape[-1] / SAMPLE_RATE
+    if duration > available:
+        raise ValueError(
+            f"Reference audio is too short: {available:.2f}s available, "
+            f"{duration:.2f}s required"
+        )
     size = int(SAMPLE_RATE * duration)
-    if duration < 2 or wet.shape[-1] < size:
-        raise ValueError("Reference must contain a full chunk (duration must be >= 2 seconds)")
     chunks = wet.unfold(1, size, size).transpose(0, 1)
     peaks = F.max_pool1d(chunks.mean(1).abs(), int(SAMPLE_RATE * 0.05), stride=1)
     active = chunks[torch.quantile(peaks, 0.5, dim=1) > 0.001]
@@ -66,26 +77,33 @@ def check_weight_file(path: Path):
             )
 
 
+def checkpoint_loss(path):
+    match = VAL_LOSS_PATTERN.search(path.stem)
+    if match is None:
+        raise ValueError(f"Invalid checkpoint filename: {path.name}")
+    loss = float(match.group(1))
+    if not math.isfinite(loss):
+        raise ValueError(f"Invalid checkpoint loss: {path.name}")
+    return loss
+
+
 def load_regressor(ckpt_dir, device):
     with (ckpt_dir / "config.yaml").open() as f:
         config = yaml.safe_load(f)
     checkpoints = list((ckpt_dir / "checkpoints").glob("*val_loss*.ckpt"))
     if not checkpoints:
         raise FileNotFoundError("No regression checkpoint found; run git lfs pull")
-    checkpoint = min(checkpoints, key=lambda x: float(x.stem.split("=")[-1]))
+    checkpoint = min(checkpoints, key=checkpoint_loss)
     stats_path = ckpt_dir / "param_stats.pt"
     check_weight_file(checkpoint)
     check_weight_file(stats_path)
     model = instantiate(jsonparse2hydra(remove_window_fn(config["model"])))
-    # Lightning checkpoints may contain non-tensor metadata. Use only trusted weights.
     state = torch.load(checkpoint, map_location="cpu", weights_only=False)
     model.load_state_dict(state["state_dict"], strict=True)
     stats = torch.load(stats_path, map_location="cpu", weights_only=True)
     mu, std = (stats[k].float().to(device).reshape(-1) for k in ("mu", "std"))
     if mu.numel() != PARAM_COUNT or std.numel() != PARAM_COUNT:
         raise ValueError("Unexpected regression statistics shape")
-    if not torch.isfinite(mu).all() or not torch.isfinite(std).all():
-        raise ValueError("Non-finite regression statistics")
     return model.to(device).eval(), mu, std
 
 
@@ -105,7 +123,6 @@ def infer(dry_path, wet_path, output_dir, ckpt_dir, device, chunk_duration=11.0)
     dry = read_audio(dry_path, stereo=False).to(device)
     wet = read_audio(wet_path, stereo=True)
     chunks = reference_chunks(wet, chunk_duration)
-    # Run one chunk at a time to bound accelerator memory.
     predictions = [model(chunk.unsqueeze(0).to(device)) * std + mu for chunk in chunks]
     vector = torch.cat(predictions, dim=0).mean(0)
     if not torch.isfinite(vector).all():
@@ -116,9 +133,6 @@ def infer(dry_path, wet_path, output_dir, ckpt_dir, device, chunk_duration=11.0)
     with (ROOT / "presets" / "parameter_layout.json").open() as f:
         layout = json.load(f)
     state = parameter_state(vector, layout)
-    if set(state) != set(dict(fx.named_parameters())):
-        raise ValueError("FX parameters do not match the checkpoint layout")
-    # Only the two fixed buffers created by this preset may be omitted.
     missing, unexpected = fx.load_state_dict(state, strict=False)
     expected_missing = {"7.effects.0._arange", "7.effects.1.delays"}
     if set(missing) != expected_missing or unexpected:
