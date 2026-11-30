@@ -494,14 +494,11 @@ class UniLossLess(nn.Module):
 
 
 class FDN(FX):
-    max_delay = 100
-
     def __init__(
         self,
         sr: int,
         ir_duration: float = 1.0,
         delays=(997, 1153, 1327, 1559, 1801, 2099),
-        trainable_delay=False,
         num_decay_freq=1,
         delay_independent_decay=False,
         eq: Optional[nn.Module] = None,
@@ -521,7 +518,6 @@ class FDN(FX):
         self.sr = sr
         self.ir_length = int(sr * ir_duration)
 
-        # ir_duration = T_60
         T_60 = ir_duration * 0.75
         delays = torch.tensor(delays)
         if delay_independent_decay:
@@ -532,14 +528,7 @@ class FDN(FX):
         register_parametrization(self.params, "gamma", MinMax(0, gamma_max))
         register_parametrization(self.params, "U", UniLossLess())
 
-        if not trainable_delay:
-            self.register_buffer(
-                "delays",
-                delays,
-            )
-        else:
-            self.params["delays"] = nn.Parameter(delays / sr * 1000)
-            register_parametrization(self.params, "delays", MinMax(0, self.max_delay))
+        self.register_buffer("delays", delays)
 
         self.register_forward_pre_hook(broadcast2stereo)
 
@@ -552,7 +541,7 @@ class FDN(FX):
         b = self.params.b + 0j
 
         gamma = self.params.gamma
-        delays = self.delays if hasattr(self, "delays") else self.params.delays
+        delays = self.delays
 
         if gamma.size(0) > 1:
             gamma = F.interpolate(

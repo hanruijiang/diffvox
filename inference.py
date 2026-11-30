@@ -112,8 +112,8 @@ def load_regressor(ckpt_dir, device):
 def parameter_state(vector, layout):
     keys = layout["params_keys"]
     shapes = [s or [1] for s in layout["params_original_shapes"]]
-    chunks, pos, matrix_shape, _ = get_chunks(keys, shapes)
-    if vector.ndim != 1 or vector.numel() != sum(chunks) or vector.numel() != PARAM_COUNT:
+    chunks, pos, matrix_shape = get_chunks(keys, shapes)
+    if vector.shape != (PARAM_COUNT,):
         raise ValueError("Expected a 130-dimensional parameter vector")
     state = vec2statedict(vector, keys, shapes, chunks, pos, matrix_shape)
     return {k: v.reshape(s) for k, v, s in zip(keys, state.values(), layout["params_original_shapes"])}

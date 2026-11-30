@@ -1,24 +1,17 @@
 import torch
 import numpy as np
-from functools import reduce, partial
+from functools import reduce
+from math import prod
 from operator import mul
 
 
 def get_chunks(keys, original_shapes):
     (position, _), *_ = filter(lambda i_k: "U.original" in i_k[1], enumerate(keys))
-    original_chunks = list(map(partial(reduce, mul), original_shapes))
+    selected_chunks = [prod(shape) for shape in original_shapes]
     U_matrix_shape = original_shapes[position]
-
-    dimensions_not_need = np.ravel_multi_index(
-        np.tril_indices(**dict(zip(("n", "m"), U_matrix_shape))), U_matrix_shape
-    ) + sum(original_chunks[:position])
-
-    selected_chunks = (
-        original_chunks[:position]
-        + [original_chunks[position] - dimensions_not_need.size]
-        + original_chunks[position + 1 :]
-    )
-    return selected_chunks, position, U_matrix_shape, dimensions_not_need
+    n, m = U_matrix_shape
+    selected_chunks[position] = np.triu_indices(n, k=1, m=m)[0].size
+    return selected_chunks, position, U_matrix_shape
 
 
 def vec2statedict(
