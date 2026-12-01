@@ -1,8 +1,8 @@
 import torch
-import torch.nn.functional as F
 from torchcomp import compexp_gain, db2amp
 from torchlpc import sample_wise_lpc
-from typing import List, Tuple, Union, Any, Optional
+from torchaudio.functional import lfilter
+from typing import Union
 import math
 
 
@@ -15,26 +15,18 @@ def eig_22(a, b, c, d):
     T = a + d
     D = a * d - b * c
     half_T = T * 0.5
-    root = torch.sqrt(half_T * half_T - D)  # + 0j)
+    root = torch.sqrt(half_T * half_T - D)
     L = torch.stack([half_T + root, half_T - root])
 
     y = (L - a) / b
-    # y = c / L
     V = torch.stack([torch.ones_like(y), y])
     return L, V / V.abs().square().sum(0).sqrt()
 
 
-def fir(x, b):
-    padded = F.pad(x.reshape(-1, 1, x.size(-1)), (b.size(0) - 1, 0))
-    return F.conv1d(padded, b.flip(0).view(1, 1, -1)).view(*x.shape)
-
-
-def allpole(x: torch.Tensor, a: torch.Tensor):
-    h = x.reshape(-1, x.shape[-1])
-    return sample_wise_lpc(
-        h,
-        a.broadcast_to(h.shape + a.shape),
-    ).reshape(*x.shape)
+def biquad_fallback(x, b0, b1, b2, a1, a2):
+    a = torch.stack([torch.ones_like(a1), a1, a2])
+    b = torch.stack([b0, b1, b2])
+    return lfilter(x.double(), a.double(), b.double(), clamp=False).to(x.dtype)
 
 
 def biquad(x: torch.Tensor, b0, b1, b2, a0, a1, a2):
@@ -48,6 +40,10 @@ def biquad(x: torch.Tensor, b0, b1, b2, a0, a1, a2):
     beta2 = b2 - b0 * a2
 
     tmp = a1.square() - 4 * a2
+    tol = 32 * torch.finfo(a1.dtype).eps
+    scale = (a1.square() + 4 * a2.abs()).clamp_min(1)
+    if tmp.abs() <= tol * scale or a2.abs() <= tol:
+        return biquad_fallback(x, b0, b1, b2, a1, a2)
     if tmp < 0:
         pole = 0.5 * (-a1 + 1j * torch.sqrt(-tmp))
         u = -1j * x[..., :-1]
@@ -98,9 +94,6 @@ def highpass_biquad_coef(
 
 def apply_biquad(bq):
     return lambda waveform, *args, **kwargs: biquad(waveform, *bq(*args, **kwargs))
-
-
-highpass_biquad = apply_biquad(highpass_biquad_coef)
 
 
 def lowpass_biquad_coef(
